@@ -1,80 +1,103 @@
-const $ = id => document.getElementById(id);
-let token = localStorage.getItem('token'), user = null, billingMode = 'demo', convId = null, busy = false;
+// Minimal vanilla SPA. Every screen from docs/SPEC.md section 9 has a route; screens marked (stub) show where real media/payments plug in.
+const $ = (s) => document.querySelector(s); let T = localStorage.token, ME = null, CFG = null, ws = null, MATCH = null;
+const api = async (path, method = 'GET', body) => { const r = await fetch('/api' + path, { method, headers: { 'content-type': 'application/json', ...(T ? { authorization: 'Bearer ' + T } : {}) }, body: body ? JSON.stringify(body) : undefined }); const j = await r.json(); if (!r.ok) { toast(j.error || 'error'); throw new Error(j.error); } return j; };
+const toast = (m) => { const t = $('#toast'); t.textContent = m; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 2500); };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const view = (h) => $('#app').innerHTML = h;
+const R = {};
+const TABS = [['home', '🏠', 'Home'], ['connect', '📞', 'Connect'], ['live', '🎙', 'Live'], ['chats', '💬', 'Chat'], ['recents', '🕘', 'Recents']];
+const LI = { Hindi: 'हिन्दी', Malayalam: 'മലയാളം', Kannada: 'ಕನ್ನಡ', Bengali: 'বাংলা', Tamil: 'தமிழ்', Telugu: 'తెలుగు', Odia: 'ଓଡ଼ିଆ', Punjabi: 'ਪੰਜਾਬੀ', Marathi: 'मराठी', Gujarati: 'ગુજરાતી', Assamese: 'অসমীয়া', Bhojpuri: 'भोजपुरी', Rajasthani: 'राजस्थानी', Haryanvi: 'हरियाणवी' };
+function chrome(title) { const t = title || (location.hash.split('/')[1] === 'connect' ? 'Baatchit<br>Connect Rooms' : 'Baatchit'); $('#top').innerHTML = ME ? `<div class="bar"><a class="circ" href="#/me" style="text-decoration:none">${esc(ME.avatar)}</a><a class="pill" href="#/wallet" style="text-decoration:none"><span class="coin"></span>${ME.coins}</a><span class="sp"></span><a class="circ" href="#/live" style="text-decoration:none">🔍</a><a class="circ" href="#/live" style="text-decoration:none">＋</a></div><div class="title">${t}</div>` : '<div class="title">Baatchit</div>'; $('#tabs').innerHTML = ME ? TABS.map(([k, i, l]) => `<a href="#/${k}" class="${location.hash.startsWith('#/' + k) ? 'on' : ''}"><i>${i}</i>${l}</a>`).join('') : ''; }
+async function route() {
+  const [, name, ...args] = (location.hash || '#/').split('/');
+  if (!T && !['login', 'legal'].includes(name)) return location.hash = '#/login';
+  if (T && !ME) { try { ME = await api('/me'); CFG = await api('/config'); connectWs(); } catch { T = null; localStorage.removeItem('token'); return location.hash = '#/login'; } }
+  if (ME) ME = await api('/me');
+  if (!CFG) CFG = await api('/config'); chrome(); (R[name || (ME ? 'home' : 'login')] || R.home)(...args);
+}
+window.onhashchange = route; route();
+function connectWs() { ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws?token=' + T); ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.t === 'matched') { MATCH = m; location.hash = '#/call'; } if (m.t === 'queued') toast('Searching for a match...'); if (m.t === 'error') toast(m.error); if (m.t === 'ended') { toast('Call ended'); MATCH = null; location.hash = '#/connect'; } if (m.t === 'dm' && location.hash.includes('#/chat/')) R.chat(location.hash.split('/')[2]); }; }
+const wsend = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
-async function api(path, opts = {}) {
-  const res = await fetch('/api' + path, { ...opts, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-    body: opts.body ? JSON.stringify(opts.body) : undefined });
-  return res;
-}
-function addMsg(role, text) {
-  const d = document.createElement('div'); d.className = 'msg ' + role; d.textContent = text;
-  $('messages').appendChild(d); $('messages').scrollTop = 1e9; return d;
-}
-function renderPlan() {
-  $('planInfo').textContent = user.plan === 'pro' ? `${user.email} · Pro (unlimited)` : `${user.email} · Free (${user.used}/${user.limit} today)`;
-  $('upgrade').classList.toggle('hidden', user.plan === 'pro' && billingMode === 'stripe');
-  $('upgrade').textContent = user.plan === 'pro' ? 'Switch to Free (demo)' : 'Upgrade to Pro';
-}
-async function loadList() {
-  const list = await (await api('/conversations')).json(); const ul = $('convList'); ul.innerHTML = '';
-  for (const c of list) {
-    const li = document.createElement('li'); li.className = c.id === convId ? 'active' : '';
-    const t = document.createElement('span'); t.textContent = c.title; li.appendChild(t);
-    const x = document.createElement('span'); x.className = 'x'; x.textContent = '✕';
-    x.onclick = async e => { e.stopPropagation(); await api('/conversations/' + c.id, { method: 'DELETE' }); if (convId === c.id) { convId = null; $('messages').innerHTML = ''; } loadList(); };
-    li.appendChild(x); li.onclick = () => openConv(c.id); ul.appendChild(li);
-  }
-}
-async function openConv(id) {
-  convId = id; $('messages').innerHTML = '';
-  for (const m of await (await api(`/conversations/${id}/messages`)).json()) addMsg(m.role, m.content);
-  loadList();
-}
-async function boot() {
-  const r = token && await api('/me');
-  if (!r || !r.ok) { $('auth').classList.remove('hidden'); $('app').classList.add('hidden'); return; }
-  const j = await r.json(); user = j.user; billingMode = j.billing;
-  $('auth').classList.add('hidden'); $('app').classList.remove('hidden'); renderPlan(); loadList();
-}
-async function authenticate(kind) {
-  const r = await api('/' + kind, { method: 'POST', body: { email: $('email').value, password: $('password').value } });
-  const j = await r.json();
-  if (!r.ok) { $('authErr').textContent = j.error; return; }
-  token = j.token; localStorage.setItem('token', token); boot();
-}
-$('authForm').onsubmit = e => { e.preventDefault(); authenticate('login'); };
-$('signupBtn').onclick = () => authenticate('signup');
-$('logout').onclick = () => { localStorage.removeItem('token'); token = null; convId = null; boot(); };
-$('newChat').onclick = async () => { const c = await (await api('/conversations', { method: 'POST' })).json(); await openConv(c.id); };
-$('upgrade').onclick = async () => {
-  if (user.plan === 'pro') { user = (await (await api('/billing/demo-plan', { method: 'POST', body: { plan: 'free' } })).json()).user; return renderPlan(); }
-  const j = await (await api('/billing/checkout', { method: 'POST' })).json();
-  if (j.url) location = j.url;
-  else if (j.demo) { user = (await (await api('/billing/demo-plan', { method: 'POST', body: { plan: 'pro' } })).json()).user; renderPlan(); }
-  else $('chatErr').textContent = j.error || 'Checkout failed';
+// ---- Onboarding ----
+R.login = () => { view(`<div class="card"><h2>Welcome</h2><p class="mono">18+ only. Demo OTP is 123456 (mock).</p><input id=ph placeholder="+91XXXXXXXXXX"><label>Date of birth</label><input id=dob type=date><label><input type=checkbox id=ok style="width:auto"> I accept <a href="#/legal/terms">Terms</a>, <a href="#/legal/privacy">Privacy</a>, <a href="#/legal/guidelines">Guidelines</a></label><button id=go>Send OTP</button><div id=o2></div></div>`);
+  $('#go').onclick = async () => { if (!$('#ok').checked) return toast('Accept terms first'); await api('/auth/otp', 'POST', { phone: $('#ph').value }); $('#o2').innerHTML = '<input id=otp placeholder="OTP"><button id=vf>Verify</button>';
+    $('#vf').onclick = async () => { const r = await api('/auth/verify', 'POST', { phone: $('#ph').value, otp: $('#otp').value, dob: $('#dob').value }); T = r.token; localStorage.token = T; ME = null; location.hash = r.isNew ? '#/setup' : '#/home'; route(); }; }; };
+R.setup = () => { view(`<div class="card"><h3>Set up profile</h3><input id=nm placeholder="Display name"><div id=av>${['🙂','😎','🦁','🐯','🦄','🎧','🏏'].map(a => `<button class=sec data-a="${a}">${a}</button>`).join('')}</div><h4>Languages (max 3)</h4>${CFG.languages.map(l => `<label class=chip><input type=checkbox class=lg value="${l}" style="width:auto"> ${l}</label>`).join('')}<input id=int placeholder="Interests, comma separated (food, cricket, music)"><button id=sv>Save</button><button class=sec id=vo>Verify voice (mock)</button></div>`);
+  let av = '🙂'; document.querySelectorAll('#av button').forEach(b => b.onclick = () => av = b.dataset.a);
+  $('#vo').onclick = async () => { await api('/me/verify-voice', 'POST', { sample: 'mock-recording' }); toast('Voice verified (mock)'); };
+  $('#sv').onclick = async () => { const languages = [...document.querySelectorAll('.lg:checked')].map(x => x.value); await api('/me', 'PATCH', { name: $('#nm').value || ME.name, avatar: av, languages, interests: $('#int').value.split(',').map(s => s.trim()).filter(Boolean) }); location.hash = '#/connect'; }; };
+R.legal = (k) => { const t = { terms: 'Terms of Use (placeholder: needs legal review).', privacy: 'Privacy Policy: DPDP Act 2023 compliance text goes here. Reported sessions keep short evidence clips ~7 days.', guidelines: 'Community Guidelines: no abuse, nudity, harassment, spam or minors. 3 strikes = suspension. Appeals via Help.' }; view(`<div class="card"><h3>${esc(k)}</h3><p>${t[k] || ''}</p><a href="#/">Back</a></div>`); };
+
+// ---- Connect ----
+let CAT = 'Top';
+const bubPos = [[6, 6], [60, 4], [30, 30], [66, 40], [4, 52], [38, 64], [70, 72], [14, 82], [52, 90]];
+R.connect = async () => {
+  const users = await api('/online'); const cats = ['Top', '#merawalaBaatchit', 'Celeb', ...(ME.languages.length ? ME.languages : ['Hindi', 'Malayalam']), 'LiveVideo'];
+  const shown = users.filter(u => CAT === 'Top' || CAT === '#merawalaBaatchit' || CAT === 'Celeb' || (CAT === 'LiveVideo' ? u.mode === 'video' : u.language === CAT)).slice(0, 9);
+  view(`<div class="chips">${cats.map(c => `<div class="ch ${c === CAT ? 'on' : ''} ${c === 'LiveVideo' ? 'hot' : ''} ${c === 'Celeb' ? 'gold' : ''}" data-c="${esc(c)}">${esc(c)}</div>`).join('')}</div>
+  <div class="stage ${CAT === 'Top' || CAT === '#merawalaBaatchit' ? 'dark' : ''}">${shown.map((u, i) => `<div class="bub" style="left:${bubPos[i][0]}%;top:${bubPos[i][1]}%;animation-delay:${i * .6}s" data-u="${esc(u.id)}" data-d="${u.demo ? 1 : 0}"><div class="av">${esc(u.avatar)}<span class="mode">${u.mode === 'video' ? '📹' : '📞'}</span><span class="lg">${esc(LI[u.language] || u.language)}</span></div><div class="nm">${esc(u.name)}</div></div>`).join('') || '<p style="color:#fff;padding:30px;text-align:center">Nobody here yet. Try another language.</p>'}</div>
+  <div class="cta"><button id="au">📞 Audio<small><span class="coin" style="width:14px;height:14px"></span>${CFG.prices.audio} /min</small></button><button class="v" id="vi">📹 Video<small><span class="coin" style="width:14px;height:14px"></span>${CFG.prices.video} /min</small></button><button class="c" id="ct">💬 Chats<small><span class="coin" style="width:14px;height:14px"></span>${CFG.prices.chat}</small></button></div>`);
+  const lang = () => (['Top', '#merawalaBaatchit', 'Celeb', 'LiveVideo'].includes(CAT) ? (ME.languages[0] || 'Hindi') : CAT);
+  document.querySelectorAll('.ch').forEach(c => c.onclick = () => { CAT = c.dataset.c; R.connect(); });
+  document.querySelectorAll('.bub').forEach(b => b.onclick = () => b.dataset.d === '1' ? toast('Demo persona. Real users appear when they are online.') : location.hash = '#/user/' + b.dataset.u);
+  $('#au').onclick = () => wsend({ t: 'match', language: lang(), mode: 'audio' }); $('#vi').onclick = () => wsend({ t: 'match', language: lang(), mode: 'video' }); $('#ct').onclick = () => location.hash = '#/chats';
 };
-$('input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('chatForm').requestSubmit(); } };
-$('chatForm').onsubmit = async e => {
-  e.preventDefault(); if (busy) return;
-  const text = $('input').value.trim(); if (!text) return;
-  if (!convId) { const c = await (await api('/conversations', { method: 'POST' })).json(); convId = c.id; }
-  $('input').value = ''; $('chatErr').textContent = ''; busy = true;
-  addMsg('user', text); const out = addMsg('assistant', '');
-  const res = await api(`/conversations/${convId}/messages`, { method: 'POST', body: { content: text } });
-  if (!res.ok) { const j = await res.json(); out.remove(); $('chatErr').textContent = j.error; busy = false; return; }
-  const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '';
-  for (;;) {
-    const { done, value } = await reader.read(); if (done) break;
-    buf += dec.decode(value, { stream: true }); let i;
-    while ((i = buf.indexOf('\n\n')) >= 0) {
-      const line = buf.slice(0, i); buf = buf.slice(i + 2);
-      if (!line.startsWith('data: ')) continue;
-      const d = JSON.parse(line.slice(6));
-      if (d.delta) { out.textContent += d.delta; $('messages').scrollTop = 1e9; }
-      if (d.error) $('chatErr').textContent = d.error;
-      if (d.user) { user = d.user; renderPlan(); }
-    }
-  }
-  busy = false; loadList();
+R.user = async (uid) => { const u = await api('/users/' + uid); view(`<div class="card" style="text-align:center"><div class="av" style="margin:10px auto">${esc(u.avatar)}</div><h3>${esc(u.name)} ${u.verified ? '✅' : ''}</h3><div>${(u.languages || []).map(l => `<span class="chip">${esc(l)}</span>`).join('')}</div><p>${esc(u.bio)}</p><button id="fr">Add friend</button><button class="sec" id="rp">Report</button><button class="sec" id="bl">Block</button></div>`);
+  $('#fr').onclick = () => api('/friends/' + uid, 'POST').then(() => toast('Friend added')); $('#bl').onclick = () => api('/blocks/' + uid, 'POST').then(() => toast('Blocked')); $('#rp').onclick = () => api('/reports', 'POST', { targetId: uid, reason: prompt('Reason?') || 'other' }).then(() => toast('Reported')); };
+R.home = async () => {
+  const users = (await api('/online')).slice(0, 6);
+  const card = (u, chat) => `<div class="pc"><div class="av" style="position:relative">${esc(u.avatar)}<span class="on"></span></div><span class="lg2">${esc(u.language)}</span><b>${esc(u.name)}</b><button class="jb ${chat ? 'ch2' : ''}" data-u="${esc(u.id)}" data-d="${u.demo ? 1 : 0}">${chat ? '💬 Chat' : '📞 Join Call'}</button></div>`;
+  view(`<h3 class="sec">Join a call</h3><div class="hs">${users.slice(0, 3).map(u => card(u)).join('')}</div><h3 class="sec">Baatchit Chat <span class="new">New</span></h3><div class="hs">${users.slice(3, 6).map(u => card(u, 1)).join('')}</div><h3 class="sec">All room types</h3><div class="hs"><a class="rt a" href="#/connect" style="text-decoration:none">Connect Rooms<em>📞</em></a><a class="rt b" href="#/live" style="text-decoration:none">Making Rooms<em>🍹</em></a><a class="rt c" href="#/live" style="text-decoration:none">Radio<em>📻</em></a><a class="rt d" href="#/celeb" style="text-decoration:none">Celeb Connect<em>⭐</em></a></div><div style="height:20px"></div>`);
+  document.querySelectorAll('.jb').forEach(b => b.onclick = () => b.dataset.d === '1' ? toast('Demo persona. Real users appear when they are online.') : location.hash = '#/user/' + b.dataset.u);
 };
-boot();
+R.recents = async () => { const rs = await api('/recents'); view(`<div style="height:8px"></div>${rs.map(r => `<div class="card row"><div>${esc(r.peer ? r.peer.avatar : '')} <b>${esc(r.peer ? r.peer.name : 'User')}</b><div class="mono">${esc(r.mode)} · ${esc(r.language)} · ${new Date(r.ts).toLocaleString()}</div></div>${r.peer ? `<a href="#/user/${esc(r.peer.id)}"><button class="sec">View</button></a>` : ''}</div>`).join('') || '<p class="mono pad">No calls yet.</p>'}`); };
+R.call = async () => { if (!MATCH) return location.hash = '#/connect'; const p = await api('/users/' + MATCH.peer); let sec = 0; view(`<div class="call"><div class="av" style="margin:20px auto">${esc(p.avatar)}</div><h3>${esc(p.name)}</h3><div class=mono>${esc(MATCH.call.mode)} call (stub: WebRTC/LiveKit media plugs in here; signaling relay works)</div><h2 id=tm>0:00</h2><div class="card" style="color:#1c1530">🧊 Guess Me: ${esc(MATCH.icebreaker)}</div><button class=sec id=mu>Mute</button><button class=sec id=gf>🎁 Gift</button><button class=sec id=fr>+ Friend</button><button class=sec id=rp>Report</button><button class=sec id=bl>Block</button><button class=red id=en>End</button><div id=gs></div></div>`);
+  const iv = setInterval(() => { if (!$('#tm')) return clearInterval(iv); sec++; $('#tm').textContent = Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }, 1000);
+  $('#en').onclick = () => { wsend({ t: 'end', to: MATCH.peer, callId: MATCH.call.id }); MATCH = null; location.hash = '#/connect'; };
+  $('#fr').onclick = () => api('/friends/' + MATCH.peer, 'POST').then(() => toast('Friend added')); $('#bl').onclick = () => api('/blocks/' + MATCH.peer, 'POST').then(() => toast('Blocked'));
+  $('#rp').onclick = () => api('/reports', 'POST', { targetId: MATCH.peer, reason: prompt('Reason?') || 'other', context: MATCH.call.id }).then(() => toast('Reported'));
+  $('#mu').onclick = (e) => e.target.textContent = e.target.textContent === 'Mute' ? 'Unmute' : 'Mute';
+  $('#gf').onclick = () => { $('#gs').innerHTML = CFG.gifts.map(g => `<button class=sec data-g="${g.id}">${g.emoji} ${g.coins}</button>`).join(''); document.querySelectorAll('#gs button').forEach(b => b.onclick = () => api('/gifts/send', 'POST', { giftId: b.dataset.g, to: MATCH.peer }).then(() => toast('Gift sent'))); }; };
+
+// ---- Rooms (radio / making / damshara) ----
+R.live = async () => { const rs = await api('/rooms'); view(`<div class="card"><h3>Start a room</h3><select id=ty><option value=radio>Radio</option><option value=making>Making Room</option><option value=damshara>Damshara</option></select><input id=tt placeholder="Title"><select id=rl>${CFG.languages.map(l => `<option>${l}</option>`).join('')}</select><button id=cr>Go live</button></div><h3>Live now</h3>${rs.map(r => `<div class="card row"><div><b>${esc(r.title)}</b><div class=mono>${esc(r.type)} · ${esc(r.language)} · ${esc(r.host.name)}</div><span class=chip>${r.speakers} on air</span><span class=chip>${r.listeners} listening</span></div><a href="#/room/${r.id}"><button>Join</button></a></div>`).join('') || '<p class=mono>Nobody is live yet.</p>'}`);
+  $('#cr').onclick = async () => { const r = await api('/rooms', 'POST', { type: $('#ty').value, title: $('#tt').value, language: $('#rl').value }); location.hash = '#/room/' + r.id; }; };
+R.room = async (rid) => { let r = await api('/rooms/' + rid + '/join', 'POST'); const host = r.host === ME.id; const draw = async () => { if (!$('#rc')) return clearInterval(iv); r = await api('/rooms/' + rid); $('#rc').innerHTML = r.chat.slice(-30).map(c => `<div><b>${esc(c.name)}</b> ${esc(c.text)}</div>`).join(''); $('#q').innerHTML = host ? r.queue.map(u => `<button class=sec data-u="${u}">Approve ${u}</button>`).join('') : ''; document.querySelectorAll('#q button').forEach(b => b.onclick = () => api(`/rooms/${rid}/approve/${b.dataset.u}`, 'POST')); };
+  view(`<div class="card"><h3>${esc(r.title)}</h3><div class=mono>${esc(r.type)} · ${esc(r.language)} · stub audio (SFU plugs in here)</div><div>On air: ${r.speakers.map(s => `<span class=chip>${s === r.host ? '🎙 ' : ''}${esc(s)}</span>`).join('')}</div>${host ? '<button id=ib class=sec>Icebreaker</button><button id=en class=red>End room</button>' + (r.type === 'damshara' ? '<button id=gs class=sec>Start game</button><button id=gy class=sec>Correct</button><button id=gn class=sec>Pass</button>' : '') : '<button id=sr class=sec>Request to speak</button>'}<button id=gf class=sec>🎁 Gift host</button><div id=q></div><div id=rc class="card" style="height:180px;overflow:auto"></div><input id=ms placeholder="Say something"><button id=sd>Send</button><div id=gm class=mono></div></div>`);
+  const iv = setInterval(draw, 2000); draw();
+  $('#sd').onclick = async () => { await api(`/rooms/${rid}/chat`, 'POST', { text: $('#ms').value }); $('#ms').value = ''; draw(); };
+  $('#gf').onclick = () => api('/gifts/send', 'POST', { giftId: 'heart', to: r.host, roomId: rid }).then(() => toast('Sent 💖'));
+  if ($('#sr')) $('#sr').onclick = () => api(`/rooms/${rid}/speak-request`, 'POST').then(x => toast('Queue position ' + x.position));
+  if ($('#ib')) $('#ib').onclick = () => api(`/rooms/${rid}/icebreaker`, 'POST'); if ($('#en')) $('#en').onclick = async () => { const s = await api(`/rooms/${rid}/end`, 'POST'); alert(`Summary: ${s.durationMin} min, peak ${s.peak}, earned 💎 ${s.giftsEarned}`); location.hash = '#/live'; };
+  if ($('#gs')) { $('#gs').onclick = () => api(`/rooms/${rid}/game/start`, 'POST').then(() => toast('Game started')); $('#gy').onclick = () => api(`/rooms/${rid}/game/score`, 'POST', { correct: true }).then(x => $('#gm').textContent = 'Scores ' + x.scores); $('#gn').onclick = () => api(`/rooms/${rid}/game/score`, 'POST', { correct: false }).then(x => $('#gm').textContent = 'Scores ' + x.scores); } };
+
+// ---- Celeb ----
+R.celeb = async () => { const cs = await api('/creators'); const bs = await api('/bookings'); view(`<h3>Celeb Connect</h3>${cs.map(c => `<div class="card row"><div><b>${esc(c.name)}</b><div class=mono>${esc((c.languages || []).join(', '))} · 🪙 ${c.coinsPerMin}/min</div></div><button data-c="${c.userId}" data-p="${c.coinsPerMin}">Book 10 min</button></div>`).join('') || '<p class=mono>No creators yet.</p>'}<button class=sec id=ap>Become a creator</button><h4>My bookings</h4>${bs.map(b => `<div class=card>${esc(b.id)} · ${b.minutes}min · ${esc(b.status)} ${b.status === 'booked' && b.userId === ME.id ? `<button class=sec data-x="${b.id}">Cancel</button>` : ''}</div>`).join('')}`);
+  document.querySelectorAll('button[data-c]').forEach(b => b.onclick = () => api('/bookings', 'POST', { creatorId: b.dataset.c, minutes: 10, slot: new Date(Date.now() + 864e5).toISOString() }).then(() => { toast('Booked'); route(); }));
+  document.querySelectorAll('button[data-x]').forEach(b => b.onclick = () => api(`/bookings/${b.dataset.x}/cancel`, 'POST').then(() => { toast('Refunded'); route(); })); $('#ap').onclick = () => api('/creators/apply', 'POST', { coinsPerMin: 20 }).then(() => route()); };
+
+// ---- Chats, friends, AI ----
+R.chats = async () => { const f = await api('/friends'); view(`<h3>Friends</h3>${f.map(u => `<a href="#/chat/${u.id}" style="text-decoration:none;color:inherit"><div class="card">${esc(u.avatar)} ${esc(u.name)} ${u.online ? '🟢' : ''}</div></a>`).join('') || '<p class=mono>Add friends after a call.</p>'}`); };
+R.chat = async (uid) => { const ms = await api('/chats/' + uid); view(`<div class=card><div id=ml style="height:300px;overflow:auto">${ms.map(m => `<div style="text-align:${m.from === ME.id ? 'right' : 'left'}">${esc(m.text)}</div>`).join('')}</div><input id=tx><button id=sn>Send</button></div>`); $('#sn').onclick = () => { wsend({ t: 'dm', to: uid, text: $('#tx').value }); $('#tx').value = ''; }; };
+R.ai = () => { view(`<div class=card><h3>AI companion <span class=chip>AI</span></h3><div id=al></div><input id=at><button id=as>Send</button><p class=mono>Mock replies. Wire a real model in src/ai.js.</p></div>`); $('#as').onclick = async () => { const t = $('#at').value; $('#at').value = ''; const r = await api('/ai/chat', 'POST', { text: t }); $('#al').innerHTML += `<div>You: ${esc(t)}</div><div>AI: ${esc(r.reply)}</div>`; }; };
+
+// ---- Me: profile, wallet, KYC, payouts, settings ----
+R.me = async () => { view(`<div class=card><div style="font-size:50px">${esc(ME.avatar)}</div><h3>${esc(ME.name)} ${ME.verified ? '✅' : ''}</h3>${ME.languages.map(l => `<span class=chip>${esc(l)}</span>`).join('')}<div><a href="#/setup"><button class=sec>Edit profile</button></a><a href="#/wallet"><button class=sec>Wallet</button></a><a href="#/earn"><button class=sec>Earnings</button></a>${['admin', 'moderator'].includes(ME.role) ? '<a href="#/admin"><button>Admin</button></a>' : ''}</div></div><div class=card><h4>Settings</h4><a href="#/legal/terms">Terms</a> · <a href="#/legal/privacy">Privacy</a> · <a href="#/legal/guidelines">Guidelines</a><br><br><button class=sec id=lo>Log out</button><button class=red id=dl>Delete account (30-day grace)</button></div>`);
+  $('#lo').onclick = () => { localStorage.removeItem('token'); T = null; ME = null; location.hash = '#/login'; }; $('#dl').onclick = async () => { if (confirm('Delete account?')) { await api('/me', 'DELETE'); $('#lo').click(); } }; };
+R.wallet = async () => { const w = await api('/wallet'); view(`<div class=card><h3>🪙 ${w.coins} coins</h3>${CFG.coinPacks.map(p => `<button data-p="${p.id}">${p.coins} for ₹${p.inr}</button>`).join('')}<p class=mono>MOCK: no real payment. Real: Razorpay/Play Billing.</p></div>${w.history.map(e => `<div class="card mono">${esc(e.currency)} ${e.amount} · ${esc(e.reason)}</div>`).join('')}`); document.querySelectorAll('button[data-p]').forEach(b => b.onclick = () => api('/purchases/mock', 'POST', { packId: b.dataset.p }).then(() => route())); };
+R.earn = async () => { const ps = await api('/payouts'); view(`<div class=card><h3>💎 ${ME.diamonds} diamonds (≈ ₹${(ME.diamonds * 0.1).toFixed(2)})</h3><p class=mono>Min payout ₹100. KYC required.</p><input id=pan placeholder="PAN"><input id=fn placeholder="Full name"><button class=sec id=ky>Submit KYC (mock)</button><input id=up placeholder="UPI id"><button id=wd>Withdraw all</button></div>${ps.map(p => `<div class=card>${esc(p.id)} ₹${p.inr.toFixed(2)} ${esc(p.status)}</div>`).join('')}`); $('#ky').onclick = () => api('/kyc', 'POST', { pan: $('#pan').value.toUpperCase(), fullName: $('#fn').value }).then(() => toast('KYC ok (mock)')); $('#wd').onclick = () => api('/payouts', 'POST', { upi: $('#up').value }).then(() => route()); };
+
+// ---- Admin ----
+R.admin = async () => { const [rp, us, au] = await Promise.all([api('/admin/reports'), api('/admin/users'), api('/admin/audit')]); view(`<h3>Reports queue</h3>${rp.map(r => `<div class=card>${esc(r.targetId)}: ${esc(r.reason)}<br><button data-a=warn data-u="${r.targetId}" data-r="${r.id}">Warn</button><button class=red data-a=suspend data-u="${r.targetId}" data-r="${r.id}">Suspend</button><button class=sec data-a=dismiss data-u="${r.targetId}" data-r="${r.id}">Dismiss</button></div>`).join('') || '<p class=mono>Empty</p>'}<h3>Users</h3>${us.map(u => `<div class="card mono">${esc(u.id)} ${esc(u.name)} ${esc(u.status)} strikes ${u.strikes} ${esc(u.phone)}</div>`).join('')}<h3>Audit log</h3>${au.map(a => `<div class="card mono">${esc(a.action)} ${esc(a.userId)} by ${esc(a.by)}</div>`).join('')}`);
+  document.querySelectorAll('button[data-a]').forEach(b => b.onclick = () => api('/admin/action', 'POST', { userId: b.dataset.u, action: b.dataset.a, reportId: b.dataset.r }).then(() => route())); };
+
+// ---- Media (LiveKit). Falls back to stub when server has no LIVEKIT_* keys. ----
+async function joinMedia(roomId, video) {
+  const t = await api('/rtc/token', 'POST', { roomId }); if (t.mock) return null;
+  if (!window.LivekitClient) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js'; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+  const room = new LivekitClient.Room(); room.on('trackSubscribed', (tr) => { const el = tr.attach(); el.style.width = video ? '100%' : '0'; document.body.appendChild(el); });
+  await room.connect(t.url, t.token); if (!window.__listenerOnly) await room.localParticipant.setMicrophoneEnabled(true).catch(() => {}); if (video) await room.localParticipant.setCameraEnabled(true).catch(() => {}); window.__lk = room; return room;
+}
+const _call = R.call; R.call = async () => { await _call(); if (MATCH) joinMedia(MATCH.call.id, MATCH.call.mode === 'video').catch(() => toast('media unavailable')); };
+const _room = R.room; R.room = async (rid) => { await _room(rid); joinMedia(rid, false).catch(() => {}); };

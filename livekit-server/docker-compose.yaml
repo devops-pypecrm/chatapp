@@ -1,0 +1,27 @@
+# Single-node self-hosted LiveKit: livekit-server + Redis + Caddy (automatic TLS for wss://LIVEKIT_DOMAIN).
+# Host networking is required so the WebRTC UDP port range works without Docker NAT overhead.
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    network_mode: host
+    command: ["redis-server", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"]
+  livekit:
+    image: livekit/livekit-server:latest   # pin a released version in production, see https://github.com/livekit/livekit/releases
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [redis]
+    command: ["--config", "/etc/livekit.yaml", "--node-ip", "${PUBLIC_IP}"]
+    volumes:
+      - ./livekit.rendered.yaml:/etc/livekit.yaml:ro
+      - ./certs:/certs:ro
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    depends_on: [livekit]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+volumes:
+  caddy_data:

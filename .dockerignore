@@ -1,0 +1,8 @@
+node_modules
+.git
+mobile
+livekit-server
+test
+load
+uploads
+*.md

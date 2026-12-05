@@ -1,0 +1,31 @@
+# LiveKit server config for a single EC2 node (Docker host networking).
+# Replace the key pair via generate-keys.sh. Never commit real keys: the real file is .env + livekit.yaml generated on the server.
+port: 7880
+bind_addresses:
+  - ""
+rtc:
+  tcp_port: 7881              # ICE/TCP fallback
+  port_range_start: 50000     # WebRTC media (UDP). Open the same range in the security group.
+  port_range_end: 60000
+  use_external_ip: true       # EC2: LiveKit discovers the public IP via STUN
+redis:
+  address: localhost:6379     # Redis runs on the same host (host networking). Use ElastiCache + multiple nodes to scale out.
+keys:
+  ${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}   # filled by render-config.sh from .env
+turn:
+  enabled: true
+  domain: ${TURN_DOMAIN}      # e.g. turn.example.com, DNS A record to the instance Elastic IP
+  udp_port: 3478              # TURN/UDP, open UDP 3478
+  # Optional TURN/TLS for clients behind strict firewalls (see README "TURN/TLS"). Needs a cert for TURN_DOMAIN:
+  # tls_port: 5349
+  # cert_file: /certs/turn.crt
+  # key_file: /certs/turn.key
+room:
+  auto_create: true
+  empty_timeout: 300
+  max_participants: 50
+logging:
+  level: info
+  pion_level: error
+limit:
+  num_tracks: 0

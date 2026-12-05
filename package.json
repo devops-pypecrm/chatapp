@@ -1,14 +1,23 @@
 {
-  "name": "chatgpt-like-app",
-  "version": "0.1.0",
-  "description": "ChatGPT-like web app with free and paid plans",
-  "main": "server.js",
-  "type": "commonjs",
-  "engines": { "node": ">=22.5" },
+  "name": "baatchit-frnd-style",
+  "version": "1.0.0",
+  "description": "",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node --no-warnings server.js",
-    "test": "node --no-warnings --test test/*.test.js"
+    "start": "node src/server.js",
+    "test": "node --test test/api.test.js test/integration.test.js test/making.test.js test/billing.test.js test/profile.test.js test/pg.test.js test/e2e.test.js test/race.test.js test/security.test.js test/fuzz.test.js test/storm.test.js",
+    "migrate": "node src/migrate.js"
   },
-  "dependencies": { "express": "^4.19.2" },
-  "license": "MIT"
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.3.0",
+    "livekit-server-sdk": "^2.20.1",
+    "pg": "^8.23.1",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "pg-mem": "^3.0.14"
+  }
 }

@@ -1,0 +1,5 @@
+# TLS termination for the LiveKit signalling WebSocket/HTTP port. Caddy gets a Let's Encrypt cert for LIVEKIT_DOMAIN automatically.
+# DNS: LIVEKIT_DOMAIN must point at this instance before first start; TCP 80 and 443 must be open.
+{$LIVEKIT_DOMAIN} {
+	reverse_proxy 127.0.0.1:7880
+}
