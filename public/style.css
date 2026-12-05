@@ -1,0 +1,16 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#212121;color:#eee;height:100vh}
+.hidden{display:none!important}#app{display:flex;height:100vh}
+aside{width:260px;background:#171717;padding:12px;display:flex;flex-direction:column;gap:8px}
+aside ul{list-style:none;margin:0;padding:0;flex:1;overflow:auto}
+aside li{padding:8px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;font-size:14px}
+aside li:hover,aside li.active{background:#2a2a2a}aside li span.x{opacity:.5}
+main{flex:1;display:flex;flex-direction:column;max-width:900px;margin:0 auto;width:100%}
+#messages{flex:1;overflow:auto;padding:20px}
+.msg{margin:12px 0;padding:12px 14px;border-radius:10px;white-space:pre-wrap;line-height:1.5}
+.msg.user{background:#303030;margin-left:15%}.msg.assistant{background:transparent}
+#chatForm{display:flex;gap:8px;padding:12px}textarea{flex:1;resize:none;background:#303030;color:#eee;border:0;border-radius:10px;padding:12px;font:inherit}
+button{background:#10a37f;color:#fff;border:0;border-radius:8px;padding:10px 14px;cursor:pointer;font:inherit}
+button.secondary{background:#3a3a3a}input{display:block;width:100%;margin:8px 0;padding:10px;border-radius:8px;border:0;background:#303030;color:#eee}
+#auth{display:flex;height:100vh;align-items:center;justify-content:center}#authForm{width:320px}#authForm button{margin-right:8px}
+.err{color:#ff6b6b;min-height:1em;font-size:13px;padding:0 20px}.plan{font-size:13px;display:flex;flex-direction:column;gap:6px}
+@media(max-width:700px){aside{display:none}.msg.user{margin-left:0}}

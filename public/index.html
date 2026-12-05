@@ -1,0 +1,11 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChatApp</title><link rel="stylesheet" href="style.css"></head><body>
+<div id="auth" class="hidden"><form id="authForm"><h1>ChatApp</h1>
+<input id="email" type="email" placeholder="Email" required><input id="password" type="password" placeholder="Password (8+ chars)" minlength="8" required>
+<button type="submit" id="loginBtn">Log in</button><button type="button" id="signupBtn" class="secondary">Sign up</button><p id="authErr" class="err"></p></form></div>
+<div id="app" class="hidden">
+<aside><button id="newChat">+ New chat</button><ul id="convList"></ul>
+<div class="plan"><div id="planInfo"></div><button id="upgrade">Upgrade to Pro</button><button id="logout" class="secondary">Log out</button></div></aside>
+<main><div id="messages"></div><p id="chatErr" class="err"></p>
+<form id="chatForm"><textarea id="input" rows="1" placeholder="Message..." required></textarea><button type="submit">Send</button></form></main></div>
+<script src="app.js"></script></body></html>

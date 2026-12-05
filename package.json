@@ -1,0 +1,14 @@
+{
+  "name": "chatgpt-like-app",
+  "version": "0.1.0",
+  "description": "ChatGPT-like web app with free and paid plans",
+  "main": "server.js",
+  "type": "commonjs",
+  "engines": { "node": ">=22.5" },
+  "scripts": {
+    "start": "node --no-warnings server.js",
+    "test": "node --no-warnings --test test/*.test.js"
+  },
+  "dependencies": { "express": "^4.19.2" },
+  "license": "MIT"
+}
