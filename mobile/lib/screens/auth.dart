@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import '../core/api.dart';
 import '../core/state.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+
+/// Web OAuth client ID from Google Cloud (Baatchit backend). Public, not a secret. Override with --dart-define=GOOGLE_CLIENT_ID=...
+const kGoogleClientId = String.fromEnvironment('GOOGLE_CLIENT_ID', defaultValue: '724547992785-onqf4nlslusrgibba5pbb3oq4egoihba.apps.googleusercontent.com');
+bool _googleReady = false;
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -30,8 +35,34 @@ class _LoginState extends ConsumerState<LoginScreen> {
     }
   }
 
+  /// Google Sign-In: get an ID token from Google, the backend checks it and returns our session token.
+  Future<void> google() => run(() async {
+        final gs = GoogleSignIn.instance;
+        if (!_googleReady) {
+          await gs.initialize(serverClientId: kGoogleClientId);
+          _googleReady = true;
+        }
+        final GoogleSignInAccount acct;
+        try {
+          acct = await gs.authenticate();
+        } on GoogleSignInException catch (e) {
+          if (e.code != GoogleSignInExceptionCode.canceled && mounted) toast(context, 'Google sign-in failed');
+          return;
+        }
+        final idToken = acct.authentication.idToken;
+        if (idToken == null) {
+          if (mounted) toast(context, 'Google sign-in failed');
+          return;
+        }
+        final r = await Api.i.post('/auth/google', {'idToken': idToken, 'dob': dob?.toIso8601String().substring(0, 10)}) as Map;
+        await Api.i.setToken(r['token'] as String);
+        ref.invalidate(meProvider);
+        if (mounted) context.go(r['isNew'] == true ? '/setup' : '/home');
+      });
+
   @override
   Widget build(BuildContext context) {
+    final phoneLogin = ref.watch(configProvider).value?['phoneLogin'] == true;
     return Scaffold(
       backgroundColor: kPink,
       body: SafeArea(
@@ -45,10 +76,8 @@ class _LoginState extends ConsumerState<LoginScreen> {
             child: Padding(
               padding: const EdgeInsets.all(18),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Sign in with your phone number', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
+                const Text('Sign in', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18)),
                 const SizedBox(height: 12),
-                TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone number', border: OutlineInputBorder())),
-                const SizedBox(height: 10),
                 OutlinedButton.icon(
                   onPressed: () async {
                     final d = await showDatePicker(context: context, initialDate: DateTime(2000), firstDate: DateTime(1940), lastDate: DateTime.now());
@@ -71,7 +100,19 @@ class _LoginState extends ConsumerState<LoginScreen> {
                     GestureDetector(onTap: () => context.push('/legal/guidelines'), child: const Text('Guidelines', style: TextStyle(color: kPurple))),
                   ]),
                 ),
-                if (!sent)
+                const Text('Date of birth is needed only the first time.', style: TextStyle(color: Colors.black54, fontSize: 12)),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: busy || !agreed ? null : google,
+                  icon: const Icon(Icons.account_circle_outlined),
+                  label: const Text('Continue with Google'),
+                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black87, side: const BorderSide(color: Colors.black26), minimumSize: const Size.fromHeight(48)),
+                ),
+                if (phoneLogin) ...[
+                  const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('or use your phone number', textAlign: TextAlign.center)),
+                  TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone number', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  if (!sent)
                   FilledButton(
                     onPressed: busy || !agreed ? null : () => run(() async {
                       final r = await Api.i.post('/auth/otp', {'phone': phone.text.trim()}) as Map;
@@ -96,6 +137,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
                     style: FilledButton.styleFrom(backgroundColor: kPink, minimumSize: const Size.fromHeight(48)),
                     child: const Text('Verify and continue'),
                   ),
+                ],
                 ],
               ]),
             ),

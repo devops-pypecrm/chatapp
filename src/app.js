@@ -23,31 +23,50 @@ function auth(req, res, next) {
 }
 const role = (...r) => (req, res, next) => r.includes(req.user.role) ? next() : bad(res, 'forbidden', 403);
 
-A.get('/config', (q, res) => ok(res, { realOtp: otp.real(), prices: C.PRICES, hostSharePct: Number(process.env.HOST_SHARE_PCT ?? 20), media: !!process.env.LIVEKIT_URL, languages: C.LANGUAGES, coinPacks: C.COIN_PACKS, gifts: C.GIFTS, icebreakers: C.ICEBREAKERS }));
+A.get('/config', (q, res) => ok(res, { realOtp: otp.real(), phoneLogin: otp.enabled(), googleClientId: process.env.GOOGLE_CLIENT_ID ? process.env.GOOGLE_CLIENT_ID.split(',')[0] : null, prices: C.PRICES, hostSharePct: Number(process.env.HOST_SHARE_PCT ?? 20), media: !!process.env.LIVEKIT_URL, languages: C.LANGUAGES, coinPacks: C.COIN_PACKS, gifts: C.GIFTS, icebreakers: C.ICEBREAKERS }));
 
 // --- Auth: phone OTP (MOCK: fixed code) ---
 const ipKey = (req) => req.ip;
 A.post('/auth/otp', rl.mw('otp_ip', 30, 60000, ipKey), async (req, res) => { const { phone } = req.body; if (!/^\+?\d{10,13}$/.test(phone || '')) return bad(res, 'invalid phone'); try { const r = await otp.send(phone); ok(res, { sent: true, ...(r.mock ? { demoHint: 'MOCK OTP is ' + C.DEMO_OTP } : {}) }); } catch (e) { bad(res, e.message, e.code || 500); } });
 A.post('/auth/verify', rl.mw('verify_ip', 120, 60000, ipKey), async (req, res) => {
+  if (!otp.enabled()) return bad(res, 'phone login is disabled', 404);
   const { phone, otp: code, dob } = req.body;
   if (typeof phone !== 'string' || !/^\+?\d{10,13}$/.test(phone)) return bad(res, 'invalid phone');
   const akey = 'vfail:' + phone;
   if (!rl.hit('vtry:' + phone, Number(process.env.RL_VERIFY_PHONE || 5), 600000)) return bad(res, 'too many attempts, try later', 429);
   if (!(await otp.verify(phone, String(code || '')))) return bad(res, 'wrong otp');
   rl.reset('vtry:' + phone);
-  let u = idx.byPhone.get(phone);
+  login(res, phone, dob);
+});
+// Find the account by its login key, or create it (18+ check on signup), then issue a session token.
+// `key` is the phone number for OTP users and 'g:<google sub>' for Google users (users.phone is the unique login key column).
+function login(res, key, dob, extra = {}) {
+  let u = idx.byPhone.get(key);
   if (!u) {
     const age = (Date.now() - new Date(dob)) / 3.156e10;
     if (!dob || isNaN(age)) return bad(res, 'dob required for signup');
     if (age < 18) return bad(res, 'must be 18+', 403);
     const first = db.seq === 1 && Object.keys(db.users).length === 0;
     const uid = id('u');
-    u = db.users[uid] = { id: uid, phone, dob, name: 'User' + uid.split('_')[1], avatar: '🙂', languages: [], interests: [], bio: '', verified: false, role: first ? 'admin' : 'user', status: 'active', consent: { terms: 1, privacy: 1, ts: Date.now() }, online: false };
+    u = db.users[uid] = { id: uid, phone: key, ...extra, dob, name: 'User' + uid.split('_')[1], avatar: '🙂', languages: [], interests: [], bio: '', verified: false, role: first ? 'admin' : 'user', status: 'active', consent: { terms: 1, privacy: 1, ts: Date.now() }, online: false };
     indexUser(u); ledger.add(uid, 'coins', 20, 'signup-bonus');
-  }
+  } else if (extra.email && u.email !== extra.email) u.email = extra.email;
   if (u.status === 'suspended') return bad(res, 'account suspended', 403);
   const token = 't' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   db.tokens[token] = u.id; save(); ok(res, { token, user: pub(u), isNew: !u.languages.length });
+}
+
+// --- Auth: Google Sign-In. The app sends the Google ID token; we check its signature, audience and expiry. ---
+const gclient = new (require('google-auth-library').OAuth2Client)();
+A.post('/auth/google', rl.mw('google_ip', 120, 60000, ipKey), async (req, res) => {
+  const aud = process.env.GOOGLE_CLIENT_ID;
+  if (!aud) return bad(res, 'google login is not configured', 404);
+  const { idToken, dob } = req.body;
+  if (typeof idToken !== 'string' || idToken.length > 4096) return bad(res, 'idToken required');
+  let p;
+  try { p = (await gclient.verifyIdToken({ idToken, audience: aud.split(',') })).getPayload(); } catch { return bad(res, 'invalid google token', 401); }
+  if (!p || !p.sub || p.email_verified === false) return bad(res, 'invalid google token', 401);
+  login(res, 'g:' + p.sub, dob, { email: p.email || null, authProvider: 'google' });
 });
 A.get('/me', auth, (req, res) => ok(res, { ...pub(req.user), coins: ledger.balance(req.user.id, 'coins'), diamonds: ledger.balance(req.user.id, 'diamonds'), realName: req.user.realName || '', nameChangesLeft: req.user.nameSet ? Math.max(0, 1 - (req.user.nameChanges || 0)) : 1, datesCompleted: req.user.datesCompleted || 0, rjStatus: req.user.rjStatus || 'none' }));
 A.patch('/me', auth, (req, res) => {
@@ -213,7 +232,7 @@ A.post('/ai/chat', auth, async (req, res) => { const t = String(req.body.text ||
 A.post('/reports', auth, (req, res) => { const { targetId, reason, context } = req.body; if (!db.users[targetId]) return bad(res, 'not found', 404); db.reports.push({ id: id('rp'), by: req.user.id, targetId, reason: String(reason || '').slice(0, 200), context: context || null, status: 'open', ts: Date.now() }); save(); ok(res, { ok: true }); });
 const adm = [auth, role('admin', 'moderator')];
 A.get('/admin/reports', ...adm, (req, res) => ok(res, db.reports.filter(r => r.status === 'open')));
-A.get('/admin/users', ...adm, (req, res) => ok(res, Object.values(db.users).map(u => ({ ...pub(u), status: u.status, phone: u.phone.slice(0, 3) + '*****' + u.phone.slice(-2) }))));
+A.get('/admin/users', ...adm, (req, res) => ok(res, Object.values(db.users).map(u => ({ ...pub(u), status: u.status, phone: u.phone.startsWith('g:') ? null : u.phone.slice(0, 3) + '*****' + u.phone.slice(-2), email: u.email ? u.email.replace(/^(.).*(@.*)$/, '$1***$2') : null }))));
 A.post('/admin/action', ...adm, (req, res) => {
   const { userId, action, reportId } = req.body; const u = db.users[userId]; if (!u) return bad(res, 'not found', 404);
   if (!['warn', 'suspend', 'ban', 'unsuspend', 'dismiss'].includes(action)) return bad(res, 'bad action');
@@ -233,6 +252,10 @@ app.set('trust proxy', process.env.TRUST_PROXY ? 1 : false);
 app.use(express.json({ limit: '32kb' }));
 app.use('/api', A);
 app.use('/uploads', (q, r, n) => { r.set('X-Content-Type-Options', 'nosniff'); r.set('Cache-Control', 'public, max-age=31536000, immutable'); n(); }, express.static(storage.DIR));
+// App downloads: published Android builds live in RELEASES_DIR (latest.json + baatchit-<version>.apk), written by scripts/publish-android.sh.
+const RELEASES_DIR = process.env.RELEASES_DIR || require('path').join(__dirname, '..', 'releases');
+app.get('/download', (q, r) => r.sendFile(require('path').join(__dirname, '..', 'public', 'download.html')));
+app.use('/downloads', (q, r, n) => { r.set('X-Content-Type-Options', 'nosniff'); r.set('Cache-Control', q.path.endsWith('.json') ? 'no-store' : 'public, max-age=31536000, immutable'); n(); }, express.static(RELEASES_DIR, { index: false, dotfiles: 'deny' }));
 app.use(express.static(require('path').join(__dirname, '..', 'public')));
 app.use((e, req, res, next) => { if (e && e.type === 'entity.too.large') return res.status(413).json({ error: 'file too large' }); if (e && e.type === 'entity.parse.failed') return res.status(400).json({ error: 'bad json' }); console.error(e); res.status(500).json({ error: 'server error' }); });
 module.exports = { app, auth };

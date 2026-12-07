@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Download Baatchit</title>
+<style>
+:root{--pink:#ff2d8f;--purple:#7b4dff;--ink:#1c1530;--muted:#6b6380}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,sans-serif;color:var(--ink);background:#f6f2ff;min-height:100vh}
+.hero{background:linear-gradient(160deg,var(--pink),#c23bd6 55%,var(--purple));color:#fff;padding:48px 20px 64px;text-align:center}
+.hero h1{font-size:44px;font-weight:900;margin:0;letter-spacing:-.5px}
+.hero p{margin:8px 0 0;font-size:18px;opacity:.9}
+.card{max-width:440px;margin:-36px auto 24px;background:#fff;border-radius:22px;padding:24px;box-shadow:0 10px 30px #3a1f7a22}
+.btn{display:block;text-align:center;background:var(--pink);color:#fff;text-decoration:none;font-weight:800;font-size:18px;padding:15px;border-radius:14px}
+.btn[aria-disabled=true]{background:#cfc6e3;pointer-events:none}
+.meta{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:18px 0 0;font-size:14px}
+.meta dt{color:var(--muted)}.meta dd{margin:0;font-variant-numeric:tabular-nums;word-break:break-all}
+.sha{font-family:ui-monospace,monospace;font-size:12px}
+h2{font-size:17px;margin:22px 0 8px}
+ol{margin:0;padding-left:20px;color:#3b3450}ol li{margin:4px 0}
+.note{font-size:13px;color:var(--muted);margin-top:16px}
+.err{color:#c2185b;font-weight:600}
+</style></head>
+<body>
+<section class="hero"><h1>Baatchit</h1><p>Talk in your language. 18+ only.</p></section>
+<main class="card">
+  <a id="dl" class="btn" aria-disabled="true" href="#">Loading latest version…</a>
+  <dl class="meta" id="meta" hidden>
+    <dt>Version</dt><dd id="ver"></dd>
+    <dt>Released</dt><dd id="date"></dd>
+    <dt>Size</dt><dd id="size"></dd>
+    <dt>SHA-256</dt><dd id="sha" class="sha"></dd>
+  </dl>
+  <p id="err" class="err" hidden></p>
+  <h2>How to install on Android</h2>
+  <ol>
+    <li>Tap the download button and open the file when it finishes.</li>
+    <li>If Android asks, allow your browser to install unknown apps.</li>
+    <li>Tap Install, then open Baatchit and continue with Google.</li>
+  </ol>
+  <p class="note">Android 7 or newer. This page always offers the newest published build; installing it over an older Baatchit keeps your account.</p>
+</main>
+<script>
+fetch('/downloads/latest.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(); return r.json(); }).then(v => {
+  const a = document.getElementById('dl');
+  a.href = '/downloads/' + encodeURIComponent(v.file); a.setAttribute('download', v.file); a.removeAttribute('aria-disabled');
+  a.textContent = 'Download for Android (' + v.version + ')';
+  document.getElementById('ver').textContent = v.version + ' (build ' + v.build + ')';
+  document.getElementById('date').textContent = new Date(v.publishedAt).toLocaleString();
+  document.getElementById('size').textContent = (v.size / 1048576).toFixed(1) + ' MB';
+  document.getElementById('sha').textContent = v.sha256;
+  document.getElementById('meta').hidden = false;
+}).catch(() => {
+  const a = document.getElementById('dl'); a.textContent = 'No build published yet';
+  const e = document.getElementById('err'); e.textContent = 'The app has not been published yet. Check back soon.'; e.hidden = false;
+});
+</script>
+</body></html>
